@@ -1,0 +1,67 @@
+# Exception-directed test. Run with TRAP_VECTOR=0x100.
+.word 0xffffffff       # Unsupported opcode: illegal instruction
+addi x1, x0, 99       # Must be squashed after illegal instruction
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+handler: addi x10, x0, 2  # Marker proving handler was reached
+         ebreak

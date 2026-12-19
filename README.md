@@ -100,6 +100,15 @@ make test PROGRAM=tb/programs/my_test.s
 ```
 `sw/run_test.py` automatically assembles `.s` → `.hex`, runs your Verilator RTL simulation, runs `sw/golden_model.py`, and diffs `retire_log.txt` against `golden_log.txt`.
 
+### Step 4: Memory-hierarchy and full regression
+```bash
+make regress        # all tests on default / 2-way / 8-entry-TLB builds + random tests + CPI table
+make cpi            # CPI with vs. without TLB+cache  -> docs/cpi_results.md
+make build-2way     # 2-way cache build in obj_2way  (use: make test BUILD_DIR=obj_2way CONFIG=2way)
+```
+`# EXPECT key=value` lines inside a `.s` test are checked against simulator counters; the exception PC/cause log
+is compared with the golden model. See `docs/phase2_exceptions_memory_notes.md`.
+
 ### Inspect Waveforms (Required for Your Demo)
 Every run generates `dump.vcd` in the repository root:
 ```bash

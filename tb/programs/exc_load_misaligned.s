@@ -1,0 +1,67 @@
+# Exception-directed test. Run with TRAP_VECTOR=0x100.
+addi x1, x0, 3
+lw   x2, 0(x1)         # Load address misaligned: cause 4
+addi x3, x0, 99       # Must be squashed
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+handler: addi x10, x0, 4  # Marker proving handler was reached
+         ebreak

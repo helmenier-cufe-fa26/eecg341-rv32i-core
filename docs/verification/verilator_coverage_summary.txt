@@ -1,0 +1,2 @@
+Total coverage (774/1122) 68.00%
+See lines with '%00' in /tmp/rv32i_coverage/annotated

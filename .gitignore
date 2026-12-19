@@ -5,3 +5,6 @@ retire_log.txt
 golden_log.txt
 __pycache__/
 .DS_Store
+trap_log.txt
+golden_traps.txt
+obj_*/

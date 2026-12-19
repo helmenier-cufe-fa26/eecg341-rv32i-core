@@ -15,6 +15,8 @@ Supported ISA (all phases):
              to --trap-vector (optional; default stops on trap).
   - Phase 3: Cache & TLB timing do not change architectural retirement order,
              so the same golden trace validates Phase 3 functional correctness.
+             Address translation, read-only pages and page-fault causes (13/15)
+             are modelled; every trap is logged as '<pc> <cause>'.
 
 Usage:
     python3 sw/golden_model.py <program.hex> [--max-instrs N] [--out FILE] [--trap-vector 0x100]
@@ -37,11 +39,27 @@ class Halt(Exception):
     pass
 
 
+# RISC-V synchronous exception cause numbers (match rtl/core_top.sv)
+CAUSE_INSTR_MISALIGNED = 0
+CAUSE_ILLEGAL = 2
+CAUSE_LOAD_MISALIGNED = 4
+CAUSE_STORE_MISALIGNED = 6
+CAUSE_ECALL_M = 11
+CAUSE_LOAD_PAGE_FAULT = 13
+CAUSE_STORE_PAGE_FAULT = 15
+
+# Simulation page table (must match rtl/mem_stage.sv):
+#   VPN 0..3 -> PPN 0..3 read/write; VPN 4 -> PPN 1 READ-ONLY alias; others invalid.
+PAGE_BITS = 12
+PAGE_TABLE = {0: (0, True), 1: (1, True), 2: (2, True), 3: (3, True), 4: (1, False)}
+
+
 class Trap(Exception):
-    def __init__(self, cause: str, pc: int):
+    def __init__(self, cause: str, pc: int, code: int = CAUSE_ILLEGAL):
         super().__init__(f"{cause} at PC=0x{pc:08x}")
         self.cause = cause
         self.pc = pc
+        self.code = code
 
 
 class RV32ICore:
@@ -52,14 +70,42 @@ class RV32ICore:
         self.pc = 0
         self.trap_vector = trap_vector
         self.log_lines = []
+        self.trap_lines = []   # "<pc_hex> <cause_dec>" for every trap taken
+
+    def translate(self, vaddr, is_write):
+        """Virtual -> physical via the simulation page table; raises page faults."""
+        vpn, off = vaddr >> PAGE_BITS, vaddr & ((1 << PAGE_BITS) - 1)
+        entry = PAGE_TABLE.get(vpn)
+        code = CAUSE_STORE_PAGE_FAULT if is_write else CAUSE_LOAD_PAGE_FAULT
+        kind = "store" if is_write else "load"
+        if entry is None:
+            raise Trap(f"{kind} page fault, invalid mapping (0x{vaddr:08x})", self.pc, code)
+        ppn, writable = entry
+        if is_write and not writable:
+            raise Trap(f"store page fault, read-only page (0x{vaddr:08x})", self.pc, code)
+        return (ppn << PAGE_BITS) | off
 
     def fetch(self):
         if self.pc % 4 != 0:
-            raise Trap("instruction address misaligned", self.pc)
+            # Defensive: only reachable via a misaligned trap vector or reset PC, because
+            # taken jumps/branches are checked at the jump itself (see check_target()).
+            raise Trap("instruction address misaligned", self.pc, CAUSE_INSTR_MISALIGNED)
         idx = self.pc // 4
         if idx < 0 or idx >= len(self.imem):
             raise Halt(f"PC 0x{self.pc:08x} past end of program")
         return self.imem[idx]
+
+    @staticmethod
+    def check_target(pc, target):
+        """Instruction-address-misaligned check for a *taken* JAL/JALR/branch (no C ext).
+
+        Per the RISC-V privileged spec the exception belongs to the jump itself: mepc is the
+        jump's PC (not the target) and the jump must not have written rd. So this must be
+        called after computing the target and BEFORE any register write.
+        """
+        if target & 0x3:
+            raise Trap(f"instruction address misaligned (target 0x{target:08x})",
+                       pc, CAUSE_INSTR_MISALIGNED)
 
     def read_reg(self, r):
         return 0 if r == 0 else self.regs[r]
@@ -72,8 +118,9 @@ class RV32ICore:
         addr = to_u32(addr)
         nbytes = {0: 1, 1: 2, 2: 4}[size]
         if addr % nbytes != 0:
-            raise Trap(f"load address misaligned (0x{addr:08x})", self.pc)
-        raw = int.from_bytes(self.mem[addr:addr + nbytes], "little")
+            raise Trap(f"load address misaligned (0x{addr:08x})", self.pc, CAUSE_LOAD_MISALIGNED)
+        paddr = self.translate(addr, False)
+        raw = int.from_bytes(self.mem[paddr:paddr + nbytes], "little")
         if is_unsigned or nbytes == 4:
             return raw
         return to_u32(sext(raw, nbytes * 8))
@@ -82,8 +129,11 @@ class RV32ICore:
         addr = to_u32(addr)
         nbytes = {0: 1, 1: 2, 2: 4}[size]
         if addr % nbytes != 0:
-            raise Trap(f"store address misaligned (0x{addr:08x})", self.pc)
-        self.mem[addr:addr + nbytes] = to_u32(value).to_bytes(nbytes, "little")
+            raise Trap(f"store address misaligned (0x{addr:08x})", self.pc, CAUSE_STORE_MISALIGNED)
+        paddr = self.translate(addr, True)
+        # RV32I stores use the least-significant 8/16/32 bits of rs2.
+        mask = (1 << (8 * nbytes)) - 1
+        self.mem[paddr:paddr + nbytes] = (to_u32(value) & mask).to_bytes(nbytes, "little")
 
     def log_reg_write(self, pc, rd, value):
         if rd != 0:
@@ -153,9 +203,13 @@ class RV32ICore:
                 0x2: lambda: int(sext(a, 32) < imm_i),
                 0x3: lambda: int(a < to_u32(imm_i)),
                 0x1: lambda: to_u32(a << shamt),
-                0x5: lambda: (a >> shamt) if (funct7 & 0x20) == 0
+                0x5: lambda: (a >> shamt) if funct7 == 0x00
                              else to_u32(sext(a, 32) >> shamt),
             }
+            # Same decode as rtl/id_stage.sv: SLLI/SRLI need funct7=0, SRAI funct7=0x20.
+            if (funct3 == 0x1 and funct7 != 0x00) or \
+               (funct3 == 0x5 and funct7 not in (0x00, 0x20)):
+                raise Trap(f"illegal shift encoding funct7={funct7:#x}", pc, CAUSE_ILLEGAL)
             if funct3 not in ops:
                 raise Trap(f"illegal I-type funct3={funct3}", pc)
             result = ops[funct3]()
@@ -195,6 +249,7 @@ class RV32ICore:
                 raise Trap(f"illegal branch funct3={funct3}", pc)
             if conds[funct3]:
                 next_pc = to_u32(pc + imm_b)
+                self.check_target(pc, next_pc)   # not-taken branches never trap
 
         elif opcode == 0b0110111:  # LUI
             self.write_reg(rd, imm_u)
@@ -206,12 +261,15 @@ class RV32ICore:
             self.log_reg_write(pc, rd, result)
 
         elif opcode == 0b1101111:  # JAL
+            target = to_u32(pc + imm_j)
+            self.check_target(pc, target)        # before the rd write
             self.write_reg(rd, next_pc)
             self.log_reg_write(pc, rd, next_pc)
-            next_pc = to_u32(pc + imm_j)
+            next_pc = target
 
         elif opcode == 0b1100111:  # JALR
-            target = to_u32((self.read_reg(rs1) + imm_i) & ~1)
+            target = to_u32((self.read_reg(rs1) + imm_i) & ~1)  # bit 0 cleared first
+            self.check_target(pc, target)        # then bit 1 is checked, before the rd write
             self.write_reg(rd, next_pc)
             self.log_reg_write(pc, rd, next_pc)
             next_pc = target
@@ -220,7 +278,7 @@ class RV32ICore:
             if instr == 0x00100073:  # EBREAK
                 raise Halt(f"EBREAK at PC=0x{pc:08x}")
             if instr == 0x00000073:  # ECALL
-                raise Trap("ECALL", pc)
+                raise Trap("ECALL", pc, CAUSE_ECALL_M)
             raise Trap(f"illegal SYSTEM instr 0x{instr:08x}", pc)
 
         else:
@@ -247,6 +305,8 @@ def main():
     parser.add_argument("--out", default="golden_log.txt")
     parser.add_argument("--trap-vector", type=lambda x: int(x, 0), default=None,
                         help="Optional hex handler PC on trap (Phase 2)")
+    parser.add_argument("--trap-out", default="golden_traps.txt",
+                        help="File receiving '<pc> <cause>' for every trap taken")
     args = parser.parse_args()
 
     program = load_hex(args.program)
@@ -259,6 +319,7 @@ def main():
             print(f"golden_model: halted ({h})")
             break
         except Trap as t:
+            core.trap_lines.append(f"{t.pc:08x} {t.code}")
             if core.trap_vector is not None:
                 core.pc = core.trap_vector
             else:
@@ -268,6 +329,11 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(core.log_lines))
         if core.log_lines:
+            f.write("\n")
+
+    with open(args.trap_out, "w", encoding="utf-8") as f:
+        f.write("\n".join(core.trap_lines))
+        if core.trap_lines:
             f.write("\n")
 
     print(f"golden_model: {len(core.log_lines)} retirements written to {args.out}")

@@ -1,0 +1,69 @@
+# Load from an unmapped virtual page. TRAP_VECTOR=0x100 (default).
+# EXPECT tlb_misses=1 page_walks=1 mmu_fault_invalid=1 mmu_load_faults=1 cache_misses=0 exceptions=1
+lui  x1, 5            # VPN 5 is not mapped (VPN 4 is the read-only alias)
+lw   x2, 0(x1)        # load page fault: cause 13
+addi x3, x0, 99       # must be squashed
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+handler:
+addi x10, x0, 13
+ebreak

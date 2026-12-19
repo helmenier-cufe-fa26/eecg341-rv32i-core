@@ -15,15 +15,18 @@ module tb_core;
 
   logic clk   = 1'b0;
   logic rst_n = 1'b0;
+  logic [31:0] trap_vector = 32'h0000_0100;
 
   core_top dut (
-      .clk  (clk),
-      .rst_n(rst_n)
+      .clk        (clk),
+      .rst_n      (rst_n),
+      .trap_vector(trap_vector)
   );
 
   always #5 clk <= ~clk;
 
   integer trace_fd;
+  integer trap_fd;
   string  program_hex;
   int     max_cycles;
   int     cycle_count = 0;
@@ -33,6 +36,8 @@ module tb_core;
       program_hex = "tb/programs/sample_hazards.hex";
     if (!$value$plusargs("MAX_CYCLES=%d", max_cycles))
       max_cycles = 1000;
+    if (!$value$plusargs("TRAP_VECTOR=%h", trap_vector))
+      trap_vector = 32'h0000_0100;
 
     $dumpfile("dump.vcd");
     $dumpvars(0, tb_core);
@@ -42,6 +47,11 @@ module tb_core;
     trace_fd = $fopen("retire_log.txt", "w");
     if (trace_fd == 0) begin
       $fatal(1, "ERROR: could not open retire_log.txt for writing");
+    end
+
+    trap_fd = $fopen("trap_log.txt", "w");
+    if (trap_fd == 0) begin
+      $fatal(1, "ERROR: could not open trap_log.txt for writing");
     end
 
     rst_n = 1'b0;
@@ -54,6 +64,7 @@ module tb_core;
     end
 
     $fclose(trace_fd);
+    $fclose(trap_fd);
     $display("tb_core: reached MAX_CYCLES (%0d) on %s", max_cycles, program_hex);
     $finish;
   end
@@ -64,9 +75,14 @@ module tb_core;
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       // Held in reset: no trace logging
-    end else if (dut.memwb_valid_q) begin
+    end else begin
+      // Trap log: "<faulting pc> <cause>", compared with the golden model.
+      if (dut.trap_taken && !(dut.memwb_valid_q && dut.memwb_ctrl_q.is_ebreak))
+        $fdisplay(trap_fd, "%08h %0d", dut.trap_report_pc, dut.trap_report_cause);
+      if (dut.memwb_valid_q) begin
       if (dut.memwb_ctrl_q.is_ebreak) begin
         $fclose(trace_fd);
+        $fclose(trap_fd);
         $display("tb_core: EBREAK retired at PC=0x%08h after %0d cycles (%s)",
                  retire_pc, cycle_count, program_hex);
         $finish;
@@ -77,6 +93,7 @@ module tb_core;
         $fdisplay(trace_fd, "%08h M %08h %08h %0d",
                   retire_pc, dut.memwb_store_addr_q, dut.memwb_store_data_q,
                   dut.memwb_ctrl_q.mem_size);
+      end
       end
     end
   end

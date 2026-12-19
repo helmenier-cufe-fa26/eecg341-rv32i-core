@@ -1,0 +1,69 @@
+# VPN 8 aliases PTE index 0 in a naive table; tag compare must reject it.
+# EXPECT mmu_fault_invalid=1 exceptions=1
+lui  x1, 8            # VPN 8: low index bits equal VPN 0 -> must still fault
+lw   x2, 0(x1)        # cause 13 (checks the PTE VPN tag compare)
+addi x3, x0, 99
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+nop
+handler:
+addi x10, x0, 13
+ebreak
