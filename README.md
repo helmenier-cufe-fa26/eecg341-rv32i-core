@@ -5,6 +5,42 @@
 
 This repository is the starter skeleton for building a 5-stage pipelined **RV32I** processor in SystemVerilog. It includes a working datapath skeleton (`rtl/`), module stubs for all phases, a standalone RV32I assembler (`sw/asm.py`), an expanded reference simulator (`sw/golden_model.py`), and a Verilator testbench harness (`tb/tb_core.sv`).
 
+## Verified project results
+
+### Phase 0
+
+Run `make test PROGRAM=tb/programs/phase0_basic.s` on the original RTL. The 20-instruction baseline passed with Verilator 5.032. All 10 register-write and store records matched the reference model. The program stored 0x100b at address 0x20, loaded it into x8 and produced 0x100e in x9. EBREAK reached writeback after 23 testbench cycles.
+
+[Load at PC 0x38 passing through all five stages](docs/results/phase0-load.png)
+
+### Phase 1
+
+The hazard unit forwards EX/MEM or MEM/WB results to either EX operand. EX/MEM has priority when both stages write the same register. Decode masks unused register fields so an immediate cannot trigger a stall. A true load-use dependency holds IF and ID and inserts one EX bubble. Writes to x0 cannot trigger forwarding or stalls.
+
+Run the full Phase 0 and 1 regression from the repository root:
+
+```sh
+for test in tb/programs/phase0_basic.s tb/programs/sample_hazards.s tb/programs/haz_*.s; do
+    make test PROGRAM="$test" || exit 1
+done
+```
+
+All nine programs reached EBREAK and matched the golden trace on Verilator 5.032. The stall counts below were checked from the waveforms. The supplied sample failed before Phase 1, producing x5 = 0, and passed afterward with x5 = 30 and x6 = 25.
+
+| Program | Checked behavior | Stall cycles |
+|---|---|---:|
+| phase0_basic | Original baseline still passes in 23 cycles | 0 |
+| sample_hazards | Mixed dependencies and one load-use bubble | 1 |
+| haz_exmem | Both ALU operands forwarded from EX/MEM, x2 = 34 | 0 |
+| haz_memwb | Simultaneous MEM/WB and EX/MEM sources, x3 = 18 | 0 |
+| haz_priority | Newest write selected for both operands, x2 = 22 | 0 |
+| haz_x0 | Writes to x0 ignored, x2 = 0 and x3 = 7 | 0 |
+| haz_load_use | Loaded value forwarded after one bubble, x5 = 46 | 1 |
+| haz_store | Load-to-store dependency, x3 reads back 19 | 1 |
+| haz_immediate | Immediate bits match the load destination, x3 = 5 | 0 |
+
+[Forwarding selections and stall signals from the sample run](docs/results/phase1-hazards.png)
+
 ---
 
 ## 1. Project Phases & Outline
